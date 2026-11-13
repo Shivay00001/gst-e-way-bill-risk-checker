@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GST E-Way Bill Risk Checker — VisionQuantech</title>
+<style>
+body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:940px;margin:0 auto;padding:24px 16px;color:#111;line-height:1.5}
+h1{font-size:26px;margin:0 0 4px}h2{font-size:20px;margin-top:28px}
+p.sub{color:#555;margin:0 0 20px}
+label{display:block;font-weight:600;margin:14px 0 4px}
+input[type=text],input[type=number],input[type=date],input[type=datetime-local],textarea,select{width:100%;padding:9px 10px;border:1px solid #bbb;border-radius:6px;font:inherit;box-sizing:border-box}
+textarea{min-height:64px}small{color:#666;font-weight:400}
+button{padding:10px 18px;border:0;border-radius:6px;background:#111;color:#fff;font:inherit;cursor:pointer;margin:12px 8px 0 0}
+button.secondary{background:#eee;color:#111}
+#status{color:#555;margin-top:10px}
+.card{border:1px solid #ddd;border-radius:8px;padding:14px 16px;margin:14px 0}
+.err{color:#b00020;white-space:pre-wrap}.note{color:#555;font-size:14px}
+.bad{color:#b00020}.ok{color:#0a6b2d}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.saved{border-top:1px solid #ddd;margin-top:24px;padding-top:8px}
+</style>
+</head>
+<body>
+<h1>GST E-Way Bill Risk Checker</h1>
+<p class="sub">Enter a consignment and check whether an e-way bill is required (Rs 50,000 threshold), how long it stays valid (1 day per 200 km, 1 day per 20 km for over-dimensional cargo), when it expires, and what the risks are. Estimates only — verify on ewaybill.gst.gov.in / with a CA.</p>
+<form id="f" onsubmit="calc();return false;">
+<div class="grid2">
+<label>Consignment value (Rs, incl. tax) * <input type="number" id="value" min="0" step="0.01" value="75000"></label>
+<label>Distance (km) * <input type="number" id="distance" min="0" step="1" value="450"></label>
+<label>Generated / Part B entered at <input type="datetime-local" id="start" value="2026-11-10T10:00"></label>
+<label>Check as of (leave blank for now) <input type="datetime-local" id="now"></label>
+<label>Supply type <select id="supply"><option value="inter">Inter-state</option><option value="intra">Intra-state</option></select></label>
+<label>Declared validity (days, if the bill already exists — blank if unknown) <input type="number" id="declared" min="0" step="1" placeholder=""></label>
+<label>Transporter ID (TRANSID) <input type="text" id="transporter" placeholder="e.g. 27ABCDE1234F1Z5"></label>
+<label>Vehicle number <input type="text" id="vehicle" placeholder="e.g. MH01AB1234"></label>
+</div>
+<label><input type="checkbox" id="odc"> Over-dimensional cargo (1 day per 20 km instead of 200 km)</label>
+<button type="submit">Check</button>
+<button type="button" class="secondary" id="savebtn" style="display:none" onclick="save()">Save result</button>
+<button type="button" class="secondary" onclick="exportCSV()">Export CSV</button>
+<button type="button" class="secondary" onclick="exportJSON()">Export JSON</button>
+</form>
+<p id="status"></p>
+<div id="out"></div>
+<div class="saved"><h2>Saved results</h2><ul id="saved"></ul></div>
+<script>
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
+function inr(n){return "Rs "+Number(n||0).toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2});}
+function fmtDT(d){return d.toISOString().slice(0,10)+" "+d.toTimeString().slice(0,5);}
+function td(ms){var s=Math.floor(Math.abs(ms)/1000),d=Math.floor(s/86400);s%=86400;var h=Math.floor(s/3600),m=Math.floor(s%3600/60);var p=[];if(d)p.push(d+" day(s)");if(h)p.push(h+" hour(s)");if(m||!p.length)p.push(m+" minute(s)");return p.join(" ");}
+var lastResult=null;
+function calc(){
+  var st=document.getElementById("status");
+  var value=parseFloat(document.getElementById("value").value);
+  var dist=parseFloat(document.getElementById("distance").value);
+  if(isNaN(value)||value<0||isNaN(dist)||dist<0){st.textContent="Value and distance must be numbers >= 0.";st.className="err";return;}
+  var startVal=document.getElementById("start").value;
+  var start=startVal?new Date(startVal):new Date();
+  var nowVal=document.getElementById("now").value;
+  var now=nowVal?new Date(nowVal):new Date();
+  var odc=document.getElementById("odc").checked;
+  var perKm=odc?20:200;
+  var validity=Math.max(1,Math.ceil(dist/perKm));
+  var expiry=new Date(start);expiry.setDate(expiry.getDate()+validity);expiry.setHours(23,59,59,0);
+  var required=value>50000;
+  var expired=now>expiry;
+  var flags=[];
+  flags.push(required?("E-way bill REQUIRED (value "+inr(value)+" exceeds Rs 50,000)"):("E-way bill NOT required (value "+inr(value)+" is Rs 50,000 or below)"));
+  if(expired)flags.push("EXPIRED — e-way bill expired at "+fmtDT(expiry)+"; goods must not move on it; generate a fresh one");
+  if(value>=40000&&value<=50000)flags.push("Value near the Rs 50,000 threshold — a small addition to the consignment makes an e-way bill mandatory");
+  var transporter=document.getElementById("transporter").value.trim();
+  var vehicle=document.getElementById("vehicle").value.trim();
+  if(required&&!transporter)flags.push("Missing transporter ID — required when goods move by road through a transporter");
+  if(required&&!vehicle)flags.push("Missing vehicle number — required for road movement");
+  var declaredVal=document.getElementById("declared").value;
+  var declared=declaredVal===""?null:parseInt(declaredVal,10);
+  if(declared!==null&&declared!==validity)flags.push("Distance/validity mismatch: "+dist+" km allows "+validity+" day(s) but the bill declares "+declared+" day(s)");
+  var supply=document.getElementById("supply").value;
+  if(supply==="intra")flags.push("Intra-state movement — central Rs 50,000 rule applied; check the state notification for any intra-state exemption");
+  var risk=expired?"HIGH":(required&&(!transporter||!vehicle||(declared!==null&&declared!==validity))?"MEDIUM":(required?"LOW":"NONE"));
+  lastResult={title:"GST e-way bill risk check",required:required,threshold:50000,value:value,distance_km:dist,validity_days:validity,validity_basis:"1 day per "+perKm+" km"+(odc?" (over-dimensional cargo)":""),start_datetime:start.toISOString(),expiry_datetime:expiry.toISOString(),now:now.toISOString(),expired:expired,time_remaining:expired?("expired "+td(now-expiry)+" ago"):(td(expiry-now)+" remaining"),supply_type:supply,transporter_id:transporter,vehicle_no:vehicle,declared_validity_days:declared,flags:flags,risk:risk};
+  var r=lastResult,h='<div class="card"><h2>'+esc(r.title)+'</h2><p>E-way bill required: <b>'+(r.required?"YES":"NO")+'</b> | Risk: <b class="'+(r.risk==="HIGH"?"bad":(r.risk==="MEDIUM"?"bad":"ok"))+'">'+esc(r.risk)+'</b></p><p>Value: '+inr(r.value)+' | Distance: '+esc(r.distance_km)+' km | Validity: '+r.validity_days+' day(s) ('+esc(r.validity_basis)+')</p><p>Generated: '+esc(fmtDT(start))+' | Expiry: '+esc(fmtDT(expiry))+' | '+esc(r.time_remaining)+'</p><ul>'+r.flags.map(function(f){return "<li>"+esc(f)+"</li>";}).join("")+'</ul><p class="note">Rules: E-way bill required when consignment value exceeds Rs 50,000 (Rule 138). Validity: 1 day per 200 km or part thereof (1 day per 20 km for over-dimensional cargo), each day ending at midnight of the day after generation (Rule 138(10)). An expired e-way bill must not be used for movement.</p></div>';
+  document.getElementById("out").innerHTML=h;st.textContent="";st.className="";
+  document.getElementById("savebtn").style.display="";
+  try{localStorage.setItem("gst-e-way-bill-risk-checker-last",JSON.stringify({value:value,distance:dist}));}catch(e){}
+}
+function download(name,content,type){var a=document.createElement("a");a.href=URL.createObjectURL(new Blob([content],{type:type}));a.download=name;a.click();}
+function exportCSV(){if(!lastResult){alert("Check first.");return;}var r=lastResult;download("gst-ewaybill-check.csv","field,value\nrequired,"+(r.required?"yes":"no")+"\nrisk,"+r.risk+"\nvalidity_days,"+r.validity_days+"\nexpiry,"+r.expiry_datetime+"\nflags,\""+r.flags.join("; ").replace(/"/g,'""')+"\"\n","text/csv");}
+function exportJSON(){if(!lastResult){alert("Check first.");return;}download("gst-ewaybill-check.json",JSON.stringify(lastResult,null,2),"application/json");}
+async function save(){if(!lastResult)return;try{var r=await fetch("/api/save",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({result:lastResult})});var j=await r.json();document.getElementById("status").textContent=r.ok?("Saved: "+j.id):("Save failed: "+(j.error||r.status));loadSaved();}catch(e){document.getElementById("status").textContent="Save needs the local server (python3 app.py). Result is still shown above.";}}
+async function loadSaved(){try{var r=await fetch("/api/items");var j=await r.json();document.getElementById("saved").innerHTML=(j.items||[]).map(function(i){return "<li>"+esc(i.title)+" — "+esc(i.id)+"</li>";}).join("")||"<li>No saved results yet.</li>";}catch(e){document.getElementById("saved").innerHTML="<li>Saved list needs the local server.</li>";}}
+loadSaved();
+</script>
+</body>
+</html>

@@ -1,5 +1,7 @@
 # GST E-Way Bill Risk Checker
 
+Built by [VisionQuantech](https://visionquantech.com) — AI agents, apps & tools for small businesses.
+
 Consignment (value, distance km, vehicle, validity) -> e-way bill requirement (Rs 50,000 threshold), validity period (1 day per 200 km, +1 per extra 200 km), expiry datetime, and risk flags (expired, distance/validity mismatch, value near threshold, missing transporter ID, same-state vs inter-state).
 
 ## Run
